@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Riptide DX • TI-99/4A</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;font:15px/1.45 ui-monospace,"SFMono-Regular",Consolas,monospace;background:#0b111b;color:#ebf3ff}
+body{margin:0;min-height:100svh;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 45%,#1b2a42,transparent 73%);padding:18px 12px}
+main{width:min(100%,max(520px,calc((100svh - 252px)*4/3)),1024px)}
+header,nav,.controls,footer,.video{display:flex;align-items:center;gap:7px}
+header{margin-bottom:13px;justify-content:space-between}
+h1{font:italic 1000 clamp(21px,4vw,33px)/1 Arial,sans-serif;letter-spacing:-1.7px;margin:0}
+h1:before{content:"";display:inline-block;width:7px;height:.74em;background:#58eafb;box-shadow:-10px 0 #747dfb,-20px 0 #ff6465;transform:skew(-16deg);margin:0 5px 0 24px}
+h1 small{margin-left:.8em;color:#94a9c6;font:600 12px ui-monospace,monospace;letter-spacing:1px}
+button{background:#172236;border:1px solid #354459;border-radius:6px;font-weight:600;font-size:12px;line-height:1;font-family:inherit;color:inherit;padding:9px 11px;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none}
+button:hover,button.active,button:active{background:#2f4361;color:#6eeafd}
+#stage{position:relative;background:black;outline:1px solid #41526a;box-shadow:0 16px 38px #030b1766;overflow:hidden;aspect-ratio:4/3}
+canvas{display:block;position:absolute;top:-12.5%;left:-9.375%;width:118.75%;height:125%;image-rendering:pixelated}
+#shade{position:absolute;inset:0;display:none;background:#0009;place-items:center;letter-spacing:4px;font-weight:bold}
+.controls{margin:16px 0 10px;justify-content:space-between;gap:10px}
+.group{display:flex;align-items:center;gap:5px}
+.group span{margin-left:3px;color:#bdcbe0;font-size:13px}
+.controls button{min-width:43px;font-size:16px;padding:10px 14px}
+#fire{background:#ff6962;color:#1c0d13;border-color:#ff978c;font-weight:900;letter-spacing:1px}
+#fire.active,#fire:active{background:#ffd16a}
+footer{font:15px/1.45 system-ui,sans-serif;min-height:45px;color:#aebdd2}
+strong{color:#69e7fc}
+@media(max-width:600px){h1 small,.group span{display:none}button{font-size:11px;padding:8px}.controls button{padding:13px 9px;min-width:36px}#fire{font-size:14px}.controls{gap:5px}header{gap:2px}nav{gap:4px}footer{font-size:14px}}
+@media(max-height:520px) and (orientation:landscape){main{width:min(95vw,calc((100svh - 60px)*4/3))}footer,header{display:none}body{padding:0}.controls{margin:7px 0}.group span{display:none}.controls button{padding:8px}}
+h1 em{color:#59e4f9}
+.video{margin-bottom:12px;justify-content:space-between;gap:4px}
+.video span{font-size:11px;letter-spacing:1.5px;color:#96aaca}
+.video button{font-size:12px;padding:7px 10px}
+.video button[aria-pressed=true]{background:#63e5f5;color:#0c1929;border-color:#63e5f5}
+body.night{background:radial-gradient(ellipse at 50% 45%,#412347,transparent 80%);background-color:#130f1e}
+.night h1 em,.night strong{color:#ff8bc9}
+.night .video button[aria-pressed=true]{background:#ff89bd;border-color:#ff89bd}
+@media(max-width:600px){.video span{display:none}.video button{padding:8px 10px}}
+@media(max-height:520px) and (orientation:landscape){.video{display:none}}
+</style>
+<main>
+<header><h1>RIPTIDE <em>DX</em><small>TI-99/4A</small></h1><nav>
+<button id="sound">Sound off</button><button id="pause">Pause</button><button id="reset">Reset</button>
+</nav></header>
+<div class="video"><span>VIDEO MODE</span><nav aria-label="Video mode"><button id="classic">9918A</button><button id="day">F18A Day</button><button id="night">F18A Dusk</button></nav><span id="shortcut">T · PALETTE</span></div>
+<div id="stage"><canvas id="display" aria-label="Riptide cartridge video output"></canvas><div id="shade">PAUSED</div></div>
+<div class="controls">
+<div class="group"><button data-b="2" aria-label="Left">←</button><button data-b="4" aria-label="Right">→</button><span>Steer</span></div>
+<div class="group"><button data-b="16" aria-label="Accelerate">↑</button><button data-b="8" aria-label="Brake">↓</button><span>Speed</span></div>
+<div class="group"><button data-b="1" id="fire">FIRE</button><span>Space</span></div>
+</div>
+<footer><div id="tip"></div></footer>
+</main>
+<script>
+/* Offline JS99'er player, GNU GPL v2. Complete source included inline.
+   Emulator modules by Rasmus Moustgaard, from github.com/Rasmus-M/Old-Js99er.
+   The standalone cartridge is embedded separately and built from riptide.asm and enhanced.asm.
+@@LICENSE@@
+*/
+@@EMU@@
+@@BUS@@
+const rom=Uint8Array.from(atob('@@ROM@@'),ch=>ch.charCodeAt(0));
+const el=id=>document.getElementById(id);
+let audio=null,muted=true,paused=false,held=new Set(),pointers=new Map();
+let channel=0,period=[0,0,0],vol=[15,15,15,15],voices=[];
+function writePSG(v){
+ if(v&128)channel=(v>>4)&7;
+ let i=channel>>1;
+ if(channel&1)vol[i]=v&15;
+ else if(i<3)period[i]=v&128?(period[i]&1008)|(v&15):((v&63)<<4)|(period[i]&15);
+}
+function makeSound(){
+ audio=new (window.AudioContext||window.webkitAudioContext)();
+ for(let i=0;i<4;i++){
+   let src,gain=audio.createGain();gain.gain.value=0;
+   if(i<3){src=audio.createOscillator();src.type='square'}
+   else{
+     src=audio.createBufferSource();let b=audio.createBuffer(1,32768,audio.sampleRate),out=b.getChannelData(0);
+     let lfsr=0x4000;
+     for(let n=0;n<out.length;n++){if(n%13===0)lfsr=(lfsr>>1)|(((lfsr^(lfsr>>1))&1)<<14);out[n]=lfsr&1?1:-1}
+     src.buffer=b;src.loop=true;
+   }
+   src.connect(gain).connect(audio.destination);src.start();voices.push({src,gain});
+ }
+}
+function mix(){
+ if(!audio)return;
+ const t=audio.currentTime;
+ voices.forEach(({src,gain},i)=>{
+   if(i<3)src.frequency.setTargetAtTime(111860.8/Math.max(period[i],8),t,.004);
+   const a=paused||muted||document.hidden||vol[i]===15?0:.31*10**(-vol[i]/10);
+   gain.gain.setTargetAtTime(a,t,.006);
+ });
+}
+el('sound').onclick=()=>{if(!audio)makeSound();audio.resume();muted=!muted;el('sound').innerText=muted?'Sound off':'Sound on';mix()};
+let game,dx=true,tap=false;
+function pause(value){
+ paused=value;el('pause').innerText=paused?'Resume':'Pause';el('shade').style.display=paused?'grid':'none';mix();
+}
+function restart(){
+ tap=false;
+ held.clear();pointers.clear();vol.fill(15);pause(false);
+ game=machine(rom,el('display'),writePSG,dx);
+ for(let i=0;i<18;i++)game.frame(0);
+}
+function setVideo(mode){
+ if(dx!==(mode!=='classic')){dx=!dx;restart()}
+ if(dx && Boolean(game.word(0x83c2))!==(mode==='night')){
+    tap=true;
+    if(paused){for(let i=0;i<4;i++)game.frame(i?0:1024);tap=false}
+ }
+}
+for(const id of ['classic','day','night'])el(id).onclick=()=>setVideo(id);
+function updateVideo(){
+ const mode=dx?(game.word(0x83c2)?'night':'day'):'classic';
+ if(mode===document.body.dataset.mode)return;
+ document.body.dataset.mode=mode;
+ document.body.classList.toggle('night',mode==='night');
+ el('shortcut').textContent=dx?'T · PALETTE':'STOCK VDP';
+ for(const id of ['classic','day','night'])el(id).setAttribute('aria-pressed',String(id===mode));
+}
+el('pause').onclick=()=>pause(!paused);el('reset').onclick=restart;
+const keys={ArrowLeft:2,ArrowRight:4,ArrowUp:16,ArrowDown:8,Space:32,KeyS:64,KeyX:128,KeyD:256,KeyE:512};
+addEventListener('keydown',e=>{
+ if(e.code==='KeyT'&&!e.repeat&&dx)setVideo(game.word(0x83c2)?'day':'night');
+ if(e.code==='KeyP'&&!e.repeat)pause(!paused);
+ if(keys[e.code]){e.preventDefault();held.add(e.code)}
+});
+addEventListener('keyup',e=>held.delete(e.code));
+addEventListener('blur',()=>{held.clear();pointers.clear();if(game.word(0x8344))pause(true)});
+document.addEventListener('visibilitychange',mix);
+const buttons=[...document.querySelectorAll('[data-b]')];
+for(const btn of buttons){
+ btn.onpointerdown=e=>{e.preventDefault();btn.setPointerCapture(e.pointerId);pointers.set(e.pointerId,+btn.dataset.b)};
+ btn.onlostpointercapture=btn.onpointercancel=btn.onpointerup=e=>pointers.delete(e.pointerId);
+ btn.oncontextmenu=e=>e.preventDefault();
+}
+let last=0,owed=0,oldTip='';
+function step(now){
+ owed+=Math.min(now-last,82);last=now;
+ let mask=0;
+ for(let key of held)mask|=keys[key];
+ for(let bit of pointers.values())mask|=bit;
+ const intent=mask|((mask&32)>>5)|((mask&64)>>5)|((mask&128)>>4)|((mask&256)>>6)|((mask&512)>>5);
+ for(const btn of buttons)btn.classList.toggle('active',!!(intent&btn.dataset.b));
+ while(owed>=1000/60){if(!paused){game.frame(mask|(tap?1024:0));tap=false}owed-=1000/60}
+ mix();
+ updateVideo();
+ const w=game.word;
+ const tip=!w(0x833a)?'<strong>Run over.</strong> Release fire, then press it again to restart.':
+ !w(0x8344)?'<strong>Take the wheel.</strong> Use the arrows or E S D X to drive. Hold Space to fire.':
+ w(0x8342)?'<strong>Resupply.</strong> Line up with the van’s rear ramp to repair one heart and load twin shots.':
+ w(0x833e)?'<strong>Twin shots active.</strong> Keep clear of the red car’s side cutters.':
+ '<strong>Intercept the red car.</strong> Hit it before it pulls alongside. Watch for the blue van’s ramp.';
+ if(oldTip!==tip){el('tip').innerHTML=tip;oldTip=tip}
+ requestAnimationFrame(step);
+}
+restart();requestAnimationFrame(step);
+</script>
+</html>
